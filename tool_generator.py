@@ -57,6 +57,7 @@ def write_tool(tool_name: str, code: str):
         code = code[:-3].strip()
 
     filepath = os.path.join(TOOLS_DIR, f"{tool_name}.py")
+    compile(code, filepath, "exec")
     with open(filepath, "w", encoding="utf-8") as f:
         f.write(code)
 
@@ -71,13 +72,14 @@ class decision_output_schema(BaseModel):
     intent: Literal["CREATE", "MODIFY", "DELETE"] = Field(description="The intent")
     user_request: str = Field(description="A short summary of the user's request")
 
-class tool_code_schema(BaseModel):
-    tool_code: str = Field(description="The FULL python code for the tool")
-
 def decision_tool(state: graph_schema) -> graph_schema:
     existing_tools = get_existing_tools()
     prompt = ChatPromptTemplate.from_messages([
-        ("system", "You are a helpful assistant. Decide if a tool should be CREATE, MODIFY, or DELETE. \nCurrently existing tools: {existing_tools}\nExtract the tool name (snake_case) and summarize the request."),
+        ("system", """You decide whether a tool should be CREATE, MODIFY, or DELETE.
+Treat the user's request as an example invocation of a reusable capability. Choose a generic snake_case name for that capability, not a name containing values from the request. For example, a weather request for Chennai should use `weather`, not `weather_in_chennai`; the location is an input to the tool.
+If an existing tool provides the same capability and can support the request through parameters, choose MODIFY and reuse its name rather than creating another specialized tool.
+Currently existing tools: {existing_tools}
+Summarize only the reusable capability, not the invocation-specific values."""),
         ("human", "{user_request}"),
     ])
     decision_schema = llm.with_structured_output(decision_output_schema)
@@ -101,13 +103,19 @@ def condition(state: graph_schema) -> str:
 
 def create_tool(state: graph_schema) -> graph_schema:
     prompt = ChatPromptTemplate.from_messages([
-        ("system", "You are a tool creator agent. Output the FULL Python code for the new tool. CRITICAL RULE: High-level files MUST expose two things:\n1. A Pydantic `class ToolInputSchema(BaseModel):` outlining exactly what structured properties the tool needs (e.g. valid city strings, exact equations, etc.).\n2. An `def execute_tool(params: ToolInputSchema) -> str:` function as the entrypoint hook. The Universal Extractor handles conversation parameters for you. Do not use Markdown blocks!"),
-        ("human", "Create a tool named {tool_name} based on this request: {user_request}"),
+        ("system", """You are a tool creator agent. Output the FULL Python code for a reusable tool.
+The tool name must describe the general capability, not a particular value from the triggering request. Treat locations, dates, names, and other request-specific values as parameters; never hard-code them or create a separate tool for each value. For example, a request for weather in Chennai should produce a general `weather` tool with a free-form location field, and that same tool must work for Bangalore or any other location. Do not restrict the field to the example value.
+The file MUST expose:
+1. A Pydantic `class ToolInputSchema(BaseModel):` with fields for the variable inputs needed by the capability.
+2. An `def execute_tool(params: ToolInputSchema) -> str:` entry point that uses those input fields to perform the requested operation.
+The Universal Extractor fills the schema from each conversation. Do not use Markdown blocks."""),
+        ("human", "Create the reusable tool named {tool_name} for this capability: {user_request}"),
     ])
-    create_schema = llm.with_structured_output(tool_code_schema)
-    chain = prompt | create_schema
+    chain = prompt | llm
     result = chain.invoke({'tool_name': state['tool_name'], 'user_request': state['user_request']})
-    write_tool(state['tool_name'], result.tool_code)
+    if not isinstance(result.content, str):
+        raise TypeError("Tool generator returned non-text content instead of Python code")
+    write_tool(state['tool_name'], result.content)
     
     tools = get_existing_tools()
     if state['tool_name'] not in tools:
@@ -123,10 +131,11 @@ def modify_tool(state: graph_schema) -> graph_schema:
         ("system", "You are a tool modifier agent. Output the ENTIRE updated Python code. CRITICAL RULE: Always ensure the tool continues to expose both a Pydantic `class ToolInputSchema(BaseModel):` and an `def execute_tool(params: ToolInputSchema) -> str:` interface. No markdown blocks."),
         ("human", "Current code for {tool_name}:\n{current_code}\n\nModify the tool based on this request: {user_request}"),
     ])
-    modify_schema = llm.with_structured_output(tool_code_schema)
-    chain = prompt | modify_schema
+    chain = prompt | llm
     result = chain.invoke({'current_code': current_code, 'tool_name': state['tool_name'], 'user_request': state['user_request']})
-    write_tool(state['tool_name'], result.tool_code)
+    if not isinstance(result.content, str):
+        raise TypeError("Tool generator returned non-text content instead of Python code")
+    write_tool(state['tool_name'], result.content)
     return {'status': 'success'}
 
 def delete_tool(state: graph_schema) -> graph_schema:

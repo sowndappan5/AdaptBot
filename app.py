@@ -1,6 +1,7 @@
 import os
 import sys
 import time
+import logging
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse
 from fastapi.templating import Jinja2Templates
@@ -17,6 +18,7 @@ import graph
 import benchmark_logger
 
 app = FastAPI(title="AdaptBot")
+logger = logging.getLogger(__name__)
 
 templates = Jinja2Templates(directory="templates")
 
@@ -148,6 +150,7 @@ async def chat(payload: ChatRequest):
     except Exception as e:
         end_time = time.time()
         err_str = str(e)
+        logger.exception("Chat request failed while processing user input")
         benchmark_logger.log_benchmark(
             query=user_input,
             intent=intent,
@@ -158,7 +161,12 @@ async def chat(payload: ChatRequest):
             end_to_end_latency=end_time - start_time,
             error_message=err_str
         )
-        return {"tool_build": False, "response": f"Server Crash: {err_str}", "path": "error"}
+        return {
+            "tool_build": False,
+            "response": "Sorry, I couldn't complete that request because of a temporary error. Please try again.",
+            "path": "error",
+            "retryable": True,
+        }
 
 if __name__ == "__main__":
     import uvicorn

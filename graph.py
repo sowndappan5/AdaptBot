@@ -43,7 +43,7 @@ def classifier_node(state: GraphState) -> GraphState:
     )
     
     prompt = ChatPromptTemplate.from_messages([
-        ("system", f"You are a router. Given a question, classify if it should be answered generally ('general'), requires a tool that doesn't exist yet ('need_tool'), or matches one of the existing tools: {', '.join(tools)}. Output exactly the matching category name."),
+        ("system", f"You are a router. Given a question, classify if it should be answered generally ('general'), requires a tool that doesn't exist yet ('need_tool'), or matches one of the existing tools: {', '.join(tools)}. Match tools by the capability they provide, not by request-specific values such as a city or date: a general weather tool should handle weather questions for any location. Choose 'need_tool' only when no existing tool provides the required capability. Output exactly the matching category name."),
         ("human", "{question}"),
     ])
     category_res = (prompt | llm.with_structured_output(DynamicCategorySchema)).invoke({"question": state["question"]})

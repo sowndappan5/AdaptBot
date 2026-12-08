@@ -113,7 +113,7 @@ def run_chat():
                 
         except Exception as e:
             end_time = time.time()
-            print(f"Error: {e}")
+            print("Sorry, I couldn't complete that request because of a temporary error. Please try again.")
             if user_input:
                 benchmark_logger.log_benchmark(
                     query=user_input,
